@@ -60,17 +60,33 @@ class AsyncCollabSpider:
     def get_reference_people(
         self, tenant: AsyncCollabTenantData | None = None
     ) -> set[str]:
-        # designing it in this way for backward compatibility
-        if tenant:
-            assert tenant.tenant_id == self.tenant_id
-        return set(self.reference_people)
+        # Keep stored references, including people needed for redirections.
+        reference_people = set(self.reference_people)
+        if tenant is None:
+            return reference_people
+        assert tenant.tenant_id == self.tenant_id
+
+        # Spider SQL can use PersonFriend for the schema's "person friend".
+        # Check the full schema, since a tenant may lack one of the tables.
+        schema = {normalize_table_name(name) for name in self.table_names}
+        aliased_tables: set[str] = set()
+        for name in self.extract_table_names_from_query():
+            identifier = normalize_table_name(name)
+            if identifier in schema or " " in identifier:
+                continue
+            matches = {t for t in schema if t.replace(" ", "") == identifier}
+            if len(matches) == 1:
+                aliased_tables.update(matches)
+
+        for user_id, tables in tenant.user_id_to_table_names.items():
+            if any(normalize_table_name(t) in aliased_tables for t in tables):
+                reference_people.add(user_id)
+        return reference_people
 
     def get_reference_people_excluding_primary(
         self, tenant: AsyncCollabTenantData
     ) -> set[str]:
-        # designing it in this way for backward compatibility
-        assert tenant.tenant_id == self.tenant_id
-        reference_people = set(self.reference_people)
+        reference_people = self.get_reference_people(tenant)
         reference_people.discard(tenant.primary_user.person_id)
         return reference_people
 
